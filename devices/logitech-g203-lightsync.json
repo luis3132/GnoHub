@@ -1,0 +1,68 @@
+{
+  "$schema": "./schema.json",
+  "name": "Logitech G203 LIGHTSYNC",
+  "kind": "mouse",
+  "match": [
+    "046d:c092"
+  ],
+  "image": "logitech-g203-lightsync.svg",
+  "notes": {
+    "en": "The DPI button (G6) is handled by the mouse's internal memory. Click it and press “Use in GnoHub” to make it send a free key, so you can assign it anything.",
+    "es": "El botón de DPI (G6) lo gestiona la memoria interna del ratón. Púlsalo y elige «Usar en GnoHub» para que envíe una tecla libre y poder asignarle lo que quieras."
+  },
+  "buttons": [
+    {
+      "id": "G1",
+      "label": {
+        "en": "Left click",
+        "es": "Clic izquierdo"
+      },
+      "emits": "BTN_LEFT",
+      "hw_index": 0
+    },
+    {
+      "id": "G2",
+      "label": {
+        "en": "Right click",
+        "es": "Clic derecho"
+      },
+      "emits": "BTN_RIGHT",
+      "hw_index": 1
+    },
+    {
+      "id": "G3",
+      "label": {
+        "en": "Wheel click",
+        "es": "Clic de rueda"
+      },
+      "emits": "BTN_MIDDLE",
+      "hw_index": 2
+    },
+    {
+      "id": "G4",
+      "label": {
+        "en": "Side back",
+        "es": "Lateral atrás"
+      },
+      "emits": "BTN_SIDE",
+      "hw_index": 3
+    },
+    {
+      "id": "G5",
+      "label": {
+        "en": "Side forward",
+        "es": "Lateral adelante"
+      },
+      "emits": "BTN_EXTRA",
+      "hw_index": 4
+    },
+    {
+      "id": "G6",
+      "label": {
+        "en": "Change DPI",
+        "es": "Cambiar DPI"
+      },
+      "hw_index": 5
+    }
+  ]
+}
