@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Runtime};
 
-const REPO: &str = "luis3132/GnoHub";
+pub(crate) const REPO: &str = "luis3132/GnoHub";
 
 /// La llave PÚBLICA con la que se verifican las actualizaciones. No es secreta (va en el
 /// binario), pero sin ella no hay actualización automática.
@@ -93,7 +93,7 @@ pub(crate) fn asset_matches(name: &str, arch: &str, format: &str) -> bool {
     }
 }
 
-fn http() -> Result<reqwest::Client, String> {
+pub(crate) fn http() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent("GnoHub-App")
         .timeout(std::time::Duration::from_secs(20))

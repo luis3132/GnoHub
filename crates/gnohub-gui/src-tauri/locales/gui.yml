@@ -36,6 +36,39 @@ definitions.bad_id:
 definitions.bad_image:
   en: "could not read the image “%{image}”"
   es: "no se pudo leer la imagen «%{image}»"
+definitions.no_match:
+  en: "it doesn't say which device it is for (“match” is empty)"
+  es: "no indica a qué dispositivo se aplica («match» está vacío)"
+definitions.bad_emits:
+  en: "button %{id}: “%{name}” is not a known event"
+  es: "botón %{id}: «%{name}» no es un evento conocido"
+definitions.bad_position:
+  en: "button %{id}: “x” and “y” must be between 0 and 1"
+  es: "botón %{id}: «x» e «y» deben estar entre 0 y 1"
+definitions.image_name:
+  en: "the image “%{image}” must be an SVG, PNG, JPG or WebP file next to the JSON, without folders"
+  es: "la imagen «%{image}» debe ser un archivo SVG, PNG, JPG o WebP junto al JSON, sin carpetas"
+definitions.image_missing:
+  en: "the image “%{image}” is missing; select it together with the JSON"
+  es: "falta la imagen «%{image}»; selecciónala junto con el JSON"
+definitions.no_json:
+  en: "select at least one device .json file"
+  es: "selecciona al menos un archivo .json de dispositivo"
+definitions.bad_name:
+  en: "“%{name}” is not a valid file name"
+  es: "«%{name}» no es un nombre de archivo válido"
+definitions.too_big:
+  en: "“%{name}” is too big (2 MB maximum)"
+  es: "«%{name}» es demasiado grande (máximo 2 MB)"
+definitions.already_defined:
+  en: "%{id} is already defined in %{file}"
+  es: "%{id} ya está definido en %{file}"
+definitions.bad_download:
+  en: "the download of “%{name}” is damaged; try again"
+  es: "la descarga de «%{name}» llegó dañada; inténtalo de nuevo"
+definitions.save_failed:
+  en: "could not save “%{name}”: %{error}"
+  es: "no se pudo guardar «%{name}»: %{error}"
 ratbag.system_bus:
   en: "could not connect to the system bus: %{error}"
   es: "no se pudo conectar al bus del sistema: %{error}"

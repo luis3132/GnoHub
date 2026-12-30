@@ -12,6 +12,7 @@ mod apps;
 mod definitions;
 mod detect;
 mod games;
+mod library;
 mod piper;
 mod ratbag;
 mod service;
@@ -246,6 +247,8 @@ fn main() {
             installed_games,
             hardware,
             device_definitions,
+            library::definitions_download,
+            library::definitions_import,
             set_dpi,
             set_report_rate,
             take_over_button,

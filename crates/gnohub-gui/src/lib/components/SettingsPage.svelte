@@ -23,6 +23,54 @@
     }
   }
 
+  let fileInput = $state<HTMLInputElement>();
+  let downloading = $state(false);
+  let skipped = $state<string[]>([]);
+
+  async function downloadDefinitions() {
+    downloading = true;
+    try {
+      const result = await api.definitionsDownload();
+      await app.loadDefinitions();
+      skipped = result.skipped;
+      if (result.updated.length > 0) {
+        app.notify("ok", t("settings.definitionsUpdated", { names: result.updated.join(", ") }));
+      } else if (skipped.length === 0) {
+        app.notify("ok", t("settings.definitionsUpToDate"));
+      }
+    } catch (e) {
+      app.notify("error", String(e));
+    } finally {
+      downloading = false;
+    }
+  }
+
+  function readBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve((reader.result as string).split(",")[1] ?? "");
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function importDefinitions(e: Event & { currentTarget: HTMLInputElement }) {
+    const input = e.currentTarget;
+    const files = [...(input.files ?? [])];
+    if (files.length === 0) return;
+    try {
+      const names = await api.definitionsImport(
+        await Promise.all(files.map(async (f) => ({ name: f.name, data: await readBase64(f) }))),
+      );
+      await app.loadDefinitions();
+      app.notify("ok", t("settings.definitionsImported", { names: names.join(", ") }));
+    } catch (e) {
+      app.notify("error", String(e));
+    } finally {
+      input.value = "";
+    }
+  }
+
   const DESKTOPS: Record<string, string> = {
     gnome: "GNOME",
     hyprland: "Hyprland",
@@ -135,6 +183,31 @@
         {/if}
         <p class="hint">{t("settings.noInputGroup")}</p>
       {/if}
+    {/if}
+  </section>
+
+  <section>
+    <h2>{t("settings.definitions")}</h2>
+    <p class="hint">{t("settings.definitionsHint")}</p>
+    <p class="hint">{t("settings.definitionsCount", { count: app.definitions.length })}</p>
+    <div class="buttons">
+      <button type="button" class="primary" disabled={downloading} onclick={downloadDefinitions}>
+        {downloading ? t("settings.definitionsDownloading") : t("settings.definitionsDownload")}
+      </button>
+      <button type="button" onclick={() => fileInput?.click()}>{t("settings.definitionsImport")}</button>
+      <button type="button" onclick={() => app.loadDefinitions()}>{t("settings.definitionsReload")}</button>
+      <input
+        bind:this={fileInput}
+        type="file"
+        multiple
+        accept=".json,.svg,.png,.jpg,.jpeg,.webp"
+        hidden
+        onchange={importDefinitions}
+      />
+    </div>
+    {#if skipped.length > 0}
+      <p class="warn"><Icon name="alert" size={15} /> {t("settings.definitionsSkipped")}</p>
+      {#each skipped as error (error)}<p class="code">{error}</p>{/each}
     {/if}
   </section>
 

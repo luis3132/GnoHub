@@ -47,6 +47,10 @@ export const api = {
   focusStatus: () => invoke<FocusStatus>("focus_status"),
   enableGnomeExtension: () => invoke<FocusStatus>("enable_gnome_extension"),
   deviceDefinitions: () => invoke<{ definitions: Definition[]; errors: string[] }>("device_definitions"),
+  /** Descarga del repo de GitHub las definiciones nuevas o cambiadas. */
+  definitionsDownload: () => invoke<{ updated: string[]; skipped: string[] }>("definitions_download"),
+  /** Importa definiciones de archivos (contenido en base64); devuelve los modelos. */
+  definitionsImport: (files: { name: string; data: string }[]) => invoke<string[]>("definitions_import", { files }),
   hardware: (vendor: number, product: number) => invoke<Hardware | null>("hardware", { vendor, product }),
   setDpi: (vendor: number, product: number, index: number, dpi: number) =>
     invoke<void>("set_dpi", { vendor, product, index, dpi }),

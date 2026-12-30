@@ -34,10 +34,15 @@ colocar las marcas.
    - `hw_index`: su índice en libratbag, si el ratón está soportado (Piper lo
      muestra al configurar botones). Permite reprogramarlo desde GnoHub.
    - `x`, `y`: dónde está en la imagen, de 0 a 1.
-5. Guárdalo en `~/.config/gnohub/devices/` y vuelve a abrir GnoHub. Si algo
-   está mal, Ajustes muestra el error.
+5. En GnoHub, **Ajustes → Modelos de dispositivos → Importar archivo…** y elige el
+   JSON junto con su imagen, si tiene. También puedes copiarlos a mano a
+   `~/.config/gnohub/devices/` y pulsar **Recargar**. Si algo está mal, Ajustes
+   muestra el error.
 
 `schema.json` describe el formato; los editores que entienden JSON Schema
 autocompletan y validan los campos gracias a la línea `"$schema"`.
 
-Si lo compartes, añádelo a esta carpeta del proyecto para que lo tenga todo el mundo.
+Si lo compartes, añádelo a esta carpeta del proyecto. En cuanto esté en la rama
+principal, cualquiera lo recibe con **Ajustes → Modelos de dispositivos → Buscar en
+GitHub**, sin esperar a una versión nueva de la app. Las descargadas se guardan en
+`~/.local/share/gnohub/downloaded-devices/`; las tuyas siempre tienen prioridad.

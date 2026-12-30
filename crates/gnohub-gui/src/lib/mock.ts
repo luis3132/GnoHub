@@ -102,6 +102,10 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return { desktop: "gnome", extension_installed: true, extension_active: cmd === "enable_gnome_extension" };
     case "device_definitions":
       return { definitions: [DEFINITION], errors: [] };
+    case "definitions_download":
+      return { updated: ["Logitech G203 LIGHTSYNC"], skipped: [] };
+    case "definitions_import":
+      return (args.files as { name: string }[]).filter((f) => f.name.endsWith(".json")).map((f) => f.name);
     case "hardware":
       return args.vendor === 0x046d ? structuredClone(HARDWARE) : null;
     case "piper_svg": {
