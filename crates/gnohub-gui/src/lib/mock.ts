@@ -83,6 +83,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         { name: "AT Translated Set 2 keyboard", vendor: 1, product: 1, kind: "keyboard", node_names: ["AT Translated Set 2 keyboard"] },
         { name: "Razer DeathAdder V2", vendor: 0x1532, product: 0x0084, kind: "mouse", node_names: ["Razer DeathAdder V2"] },
       ];
+    case "hardware_watch":
+      return "no_access";
+    case "grant_hidraw":
     case "grant_access":
       return null;
     case "installed_games":
@@ -102,13 +105,17 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return { desktop: "gnome", extension_installed: true, extension_active: cmd === "enable_gnome_extension" };
     case "device_definitions":
       return { definitions: [DEFINITION], errors: [] };
+    case "definitions_download":
+      return { updated: ["Logitech G203 LIGHTSYNC"], skipped: [] };
+    case "definitions_import":
+      return (args.files as { name: string }[]).filter((f) => f.name.endsWith(".json")).map((f) => f.name);
     case "hardware":
       return args.vendor === 0x046d ? structuredClone(HARDWARE) : null;
     case "piper_svg": {
       const load = DEV_SVGS["/dev-assets/piper-046d-c08b.svg"];
       return args.vendor === 0x046d && load ? await load() : null;
     }
-    case "set_dpi":
+    case "use_dpi_level":
     case "set_report_rate":
     case "set_led":
       return null;

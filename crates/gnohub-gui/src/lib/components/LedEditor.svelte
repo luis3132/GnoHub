@@ -13,9 +13,15 @@
   // Copia del estado inicial; la página recrea el editor al cambiar de LED.
   const initial = untrack(() => led);
   let mode = $state(initial.mode);
-  let color = $state(toHex(initial.color));
+  const WAVE = 4;
+  const RAINBOW = "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)";
+
+  // Un LED apagado (o con la ola, que no usa estos valores) suele venir en negro y con brillo 0: con esos valores,
+  // elegir un efecto no encendería nada.
+  const unset = initial.mode === 0 || initial.mode === WAVE;
+  let color = $state(unset && initial.color.every((c) => c === 0) ? "#ffffff" : toHex(initial.color));
   let duration = $state(initial.duration || 3000);
-  let brightness = $state(initial.brightness);
+  let brightness = $state(unset && initial.brightness === 0 ? 255 : initial.brightness);
   let saving = $state(false);
 
   function toHex([r, g, b]: number[]): string {
@@ -32,7 +38,10 @@
   const usesColor = $derived(mode === 1 || mode === 3);
   const usesSpeed = $derived(mode === 2 || mode === 3);
   const dirty = $derived(
-    mode !== led.mode || color !== toHex(led.color) || brightness !== led.brightness || (usesSpeed && duration !== led.duration),
+    mode !== led.mode ||
+      (mode !== 0 &&
+        mode !== WAVE &&
+        (color !== toHex(led.color) || brightness !== led.brightness || (usesSpeed && duration !== led.duration))),
   );
 
   async function apply() {
@@ -52,7 +61,7 @@
 <section class="led-editor" aria-label={t("led.title", { n: led.index + 1 })}>
   <header>
     <div class="title">
-      <span class="swatch" style:background={mode === 0 ? "transparent" : color}></span>
+      <span class="swatch" style:background={mode === 0 ? "transparent" : mode === WAVE || mode === 2 ? RAINBOW : color}></span>
       <h2>{t("led.title", { n: led.index + 1 })}</h2>
     </div>
     <button type="button" class="ghost" onclick={onclose} title={t("binding.close")}><Icon name="x" /></button>
@@ -94,7 +103,7 @@
     </label>
   {/if}
 
-  {#if mode !== 0}
+  {#if mode !== 0 && mode !== WAVE}
     <label class="field">
       {t("led.brightness", { percent: Math.round((brightness / 255) * 100) })}
       <input type="range" min="0" max="255" bind:value={brightness} />

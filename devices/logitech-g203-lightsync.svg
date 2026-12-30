@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Dibujo propio de GnoHub (vista superior). Sigue la convención descrita en README.md. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 420">
+  <!-- Cuerpo -->
+  <path style="fill:#eeeeec;stroke:#babdb6;stroke-width:2" d="M200 20 C150 20 118 32 112 70 C106 110 112 150 110 195 C107 245 100 280 108 325 C117 375 155 402 200 402 C245 402 283 375 292 325 C300 280 293 245 290 195 C288 150 294 110 288 70 C282 32 250 20 200 20 Z"/>
+  <!-- Luz: la G y la franja son el mismo LED para libratbag -->
+  <g id="led0" style="fill:none;stroke:#babdb6;stroke-width:6;stroke-linecap:round;stroke-linejoin:round">
+    <path d="M117 330 C128 368 160 390 200 390 C240 390 272 368 283 330"/>
+    <path d="M216 319 A22 22 0 1 0 222 335 H204"/>
+  </g>
+  <rect id="led0-mark" style="fill:none" x="199" y="389" width="2" height="2"/>
+
+  <!-- Botones principales -->
+  <path id="button0" style="fill:#ffffff;stroke:#babdb6;stroke-width:2" d="M184 26 C146 27 124 40 119 74 C114 112 119 150 118 190 L184 190 Z"/>
+  <path id="button1" style="fill:#ffffff;stroke:#babdb6;stroke-width:2" d="M216 26 C254 27 276 40 281 74 C286 112 281 150 282 190 L216 190 Z"/>
+  <!-- Rueda -->
+  <rect id="button2" style="fill:#d3d3ce;stroke:#888a85;stroke-width:2" x="190" y="62" width="20" height="58" rx="9"/>
+  <!-- DPI -->
+  <rect id="button5" style="fill:#d3d3ce;stroke:#888a85;stroke-width:2" x="191" y="142" width="18" height="30" rx="6"/>
+  <!-- Laterales -->
+  <path id="button4" style="fill:#d3d3ce;stroke:#888a85;stroke-width:2" d="M110 150 C104 152 103 158 103 166 L102 194 C102 199 105 201 110 201 Z"/>
+  <path id="button3" style="fill:#d3d3ce;stroke:#888a85;stroke-width:2" d="M110 206 C104 206 101 209 101 214 L99 244 C98 251 101 255 106 256 Z"/>
+
+  <!-- Líneas guía -->
+  <path id="button0-path" style="fill:none;stroke:#888a85;stroke-width:1.5" d="M150 90 H20"/>
+  <path id="button4-path" style="fill:none;stroke:#888a85;stroke-width:1.5" d="M106 176 H20"/>
+  <path id="button3-path" style="fill:none;stroke:#888a85;stroke-width:1.5" d="M104 232 H20"/>
+  <path id="button2-path" style="fill:none;stroke:#888a85;stroke-width:1.5" d="M200 80 V45 H380"/>
+  <path id="button1-path" style="fill:none;stroke:#888a85;stroke-width:1.5" d="M250 105 H380"/>
+  <path id="button5-path" style="fill:none;stroke:#888a85;stroke-width:1.5" d="M200 160 H380"/>
+  <path id="led0-path" style="fill:none;stroke:#888a85;stroke-width:1.5" d="M281 337 H380"/>
+
+  <!-- Puntos de las etiquetas -->
+  <rect id="button0-leader" style="fill:none" x="19" y="89" width="2" height="2"/>
+  <rect id="button4-leader" style="fill:none" x="19" y="175" width="2" height="2"/>
+  <rect id="button3-leader" style="fill:none" x="19" y="231" width="2" height="2"/>
+  <rect id="button2-leader" style="fill:none" x="379" y="44" width="2" height="2"/>
+  <rect id="button1-leader" style="fill:none" x="379" y="104" width="2" height="2"/>
+  <rect id="button5-leader" style="fill:none" x="379" y="159" width="2" height="2"/>
+  <rect id="led0-leader" style="fill:none" x="379" y="336" width="2" height="2"/>
+</svg>

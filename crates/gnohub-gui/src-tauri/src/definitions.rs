@@ -3,9 +3,13 @@
 //! dispositivo nuevo no requiere tocar código.
 //!
 //! Se buscan, por orden de prioridad (la primera que coincida gana):
-//! 1. `~/.config/gnohub/devices/`  — las tuyas
-//! 2. `~/.local/share/gnohub/devices/` y `$XDG_DATA_DIRS/gnohub/devices/` — las instaladas
-//! 3. `devices/` del proyecto (solo en desarrollo)
+//! 1. `~/.config/gnohub/devices/`  — las tuyas (y las importadas desde un archivo)
+//! 2. `devices/` del proyecto (solo en desarrollo)
+//! 3. `~/.local/share/gnohub/downloaded-devices/` — las descargadas de GitHub
+//! 4. `~/.local/share/gnohub/devices/` y `$XDG_DATA_DIRS/gnohub/devices/` — las instaladas
+//!
+//! Si la app se actualizó después de la descarga, 3 pasa al final: lo que trae
+//! el paquete nuevo es más reciente. Descargar e importar está en `library.rs`.
 //!
 //! El formato está documentado en `devices/README.md` y `devices/schema.json`.
 
@@ -78,15 +82,21 @@ fn default_kind() -> String {
     "mouse".into()
 }
 
-fn search_dirs() -> Vec<PathBuf> {
+/// Carpeta de las definiciones del usuario.
+pub fn user_dir() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|b| b.config_dir().join("gnohub/devices"))
+}
+
+/// Carpetas con las definiciones que vienen con la app: las del proyecto (en
+/// desarrollo) y las instaladas por el paquete.
+pub fn bundled_dirs() -> Vec<PathBuf> {
+    let mut dirs = project_dirs();
+    dirs.extend(installed_dirs());
+    dirs
+}
+
+fn project_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(base) = directories::BaseDirs::new() {
-        dirs.push(base.config_dir().join("gnohub/devices"));
-        dirs.push(base.data_local_dir().join("gnohub/devices"));
-    }
-    let system =
-        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
-    dirs.extend(std::env::split_paths(&system).map(|d| d.join("gnohub/devices")));
     if cfg!(debug_assertions) {
         dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../devices"));
     }
@@ -96,6 +106,34 @@ fn search_dirs() -> Vec<PathBuf> {
         .and_then(|exe| exe.parent()?.parent()?.parent().map(Path::to_path_buf))
     {
         dirs.push(project.join("devices"));
+    }
+    dirs
+}
+
+fn installed_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(base) = directories::BaseDirs::new() {
+        dirs.push(base.data_local_dir().join("gnohub/devices"));
+    }
+    let system =
+        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    dirs.extend(std::env::split_paths(&system).map(|d| d.join("gnohub/devices")));
+    dirs
+}
+
+fn search_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = user_dir().into_iter().collect();
+    dirs.extend(project_dirs());
+    let downloaded = crate::library::downloaded_dir();
+    let current = downloaded
+        .as_deref()
+        .is_some_and(crate::library::downloaded_by_this_version);
+    if current {
+        dirs.extend(downloaded.clone());
+    }
+    dirs.extend(installed_dirs());
+    if !current {
+        dirs.extend(downloaded);
     }
     dirs
 }
@@ -122,11 +160,9 @@ fn image_data_url(json: &Path, image: &str) -> Option<String> {
     ))
 }
 
-/// Carga una definición; los errores se devuelven con el archivo para que se
-/// vean en la interfaz en vez de ignorarse en silencio.
-fn load(path: &Path) -> Result<Definition, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let mut def: Definition = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+/// Interpreta el JSON de una definición, sin cargar su imagen.
+pub fn parse(text: &str) -> Result<Definition, String> {
+    let mut def: Definition = serde_json::from_str(text).map_err(|e| e.to_string())?;
     def.matches = def
         .matches
         .iter()
@@ -134,6 +170,39 @@ fn load(path: &Path) -> Result<Definition, String> {
             normalize_id(m).ok_or_else(|| rust_i18n::t!("definitions.bad_id", id = m).into_owned())
         })
         .collect::<Result<_, _>>()?;
+    Ok(def)
+}
+
+/// Comprobaciones más estrictas para lo que llega de fuera (GitHub o un
+/// archivo importado), antes de guardarlo.
+pub fn check(def: &Definition) -> Result<(), String> {
+    if def.matches.is_empty() {
+        return Err(rust_i18n::t!("definitions.no_match").into_owned());
+    }
+    for b in &def.buttons {
+        if let Some(name) = &b.emits
+            && name.parse::<gnohub_core::Button>().is_err()
+        {
+            return Err(
+                rust_i18n::t!("definitions.bad_emits", id = b.id, name = name).into_owned(),
+            );
+        }
+        if [b.x, b.y]
+            .into_iter()
+            .flatten()
+            .any(|v| !(0.0..=1.0).contains(&v))
+        {
+            return Err(rust_i18n::t!("definitions.bad_position", id = b.id).into_owned());
+        }
+    }
+    Ok(())
+}
+
+/// Carga una definición; los errores se devuelven con el archivo para que se
+/// vean en la interfaz en vez de ignorarse en silencio.
+pub fn load(path: &Path) -> Result<Definition, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut def = parse(&text)?;
     if let Some(image) = def.image.take() {
         let missing = || rust_i18n::t!("definitions.bad_image", image = image).into_owned();
         if image.to_ascii_lowercase().ends_with(".svg") {
@@ -204,27 +273,43 @@ mod tests {
             let path = entry.path();
             if path.extension().is_some_and(|e| e == "json") && !path.ends_with("schema.json") {
                 let def = load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                for b in &def.buttons {
-                    if let Some(name) = &b.emits {
-                        assert!(
-                            name.parse::<gnohub_core::Button>().is_ok(),
-                            "{}: {name}",
-                            path.display()
-                        );
-                    }
-                    for v in [b.x, b.y].into_iter().flatten() {
-                        assert!(
-                            (0.0..=1.0).contains(&v),
-                            "{}: {} fuera de la imagen",
-                            path.display(),
-                            b.id
-                        );
-                    }
-                }
+                check(&def).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 count += 1;
             }
         }
         assert!(count > 0);
+    }
+
+    #[test]
+    fn g203_has_its_interactive_drawing() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../devices/logitech-g203-lightsync.json");
+        let def = load(&path).unwrap();
+        assert_eq!(def.matches, ["046d:c092"]);
+        let svg = def.svg.unwrap();
+        for b in &def.buttons {
+            let n = b.hw_index.unwrap();
+            for id in [
+                format!("button{n}"),
+                format!("button{n}-path"),
+                format!("button{n}-leader"),
+            ] {
+                assert!(svg.contains(&format!("id=\"{id}\"")), "falta {id}");
+            }
+        }
+    }
+
+    #[test]
+    fn check_rejects_bad_definitions() {
+        let bad = |json: &str| check(&parse(json).unwrap()).is_err();
+        assert!(bad(r#"{"name":"x","match":[]}"#));
+        assert!(bad(
+            r#"{"name":"x","match":["1:2"],"buttons":[{"id":"a","label":"a","emits":"NOPE"}]}"#
+        ));
+        assert!(bad(
+            r#"{"name":"x","match":["1:2"],"buttons":[{"id":"a","label":"a","x":2}]}"#
+        ));
+        assert!(!bad(r#"{"name":"x","match":["1:2"]}"#));
     }
 
     #[test]

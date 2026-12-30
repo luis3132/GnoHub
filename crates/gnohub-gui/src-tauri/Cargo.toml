@@ -16,7 +16,7 @@ tauri-build.workspace = true
 gnohub-core.workspace = true
 evdev.workspace = true
 tauri.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true
@@ -25,3 +25,4 @@ base64.workspace = true
 rust-i18n.workspace = true
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "zip"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+sha1 = "0.11.0"

@@ -12,6 +12,8 @@ mod apps;
 mod definitions;
 mod detect;
 mod games;
+mod hidpp;
+mod library;
 mod piper;
 mod ratbag;
 mod service;
@@ -76,6 +78,12 @@ async fn grant_access(vendor: u16, product: u16) -> Result<(), String> {
     access::grant(vendor, product).await
 }
 
+/// Permite escuchar en tiempo real los cambios hechos con los botones del ratón.
+#[tauri::command]
+async fn grant_hidraw(vendor: u16, product: u16) -> Result<(), String> {
+    access::grant_hidraw(vendor, product).await
+}
+
 #[tauri::command]
 fn installed_apps() -> Vec<apps::InstalledApp> {
     apps::installed()
@@ -104,8 +112,13 @@ async fn hardware(vendor: u16, product: u16) -> Result<Option<ratbag::Hardware>,
 }
 
 #[tauri::command]
-async fn set_dpi(vendor: u16, product: u16, index: u32, dpi: u32) -> Result<(), String> {
-    ratbag::set_dpi(vendor, product, index, dpi).await
+async fn use_dpi_level(
+    vendor: u16,
+    product: u16,
+    index: u32,
+    dpi: Option<u32>,
+) -> Result<(), String> {
+    ratbag::use_dpi_level(vendor, product, index, dpi).await
 }
 
 #[tauri::command]
@@ -242,11 +255,15 @@ fn main() {
             list_devices,
             locked_devices,
             grant_access,
+            grant_hidraw,
+            hidpp::hardware_watch,
             installed_apps,
             installed_games,
             hardware,
             device_definitions,
-            set_dpi,
+            library::definitions_download,
+            library::definitions_import,
+            use_dpi_level,
             set_report_rate,
             take_over_button,
             restore_button,

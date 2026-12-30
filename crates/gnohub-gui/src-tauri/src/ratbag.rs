@@ -6,13 +6,17 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use evdev::KeyCode;
 use gnohub_core::key_name;
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
+use zbus::proxy::CacheProperties;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, Proxy};
+
+use crate::hidpp;
 
 const SERVICE: &str = "org.freedesktop.ratbag1";
 const MANAGER_PATH: &str = "/org/freedesktop/ratbag1";
@@ -40,6 +44,12 @@ const FREE_KEYS: [KeyCode; 12] = [
     KeyCode::KEY_F23,
     KeyCode::KEY_F24,
 ];
+
+/// Ola de colores. No es un modo de libratbag: la maneja `hidpp`.
+const LED_WAVE: u32 = 4;
+
+/// Cuánto se espera a que ratbagd termine de escribir en el ratón.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Función de un botón en la memoria del ratón (`Mapping` de libratbag).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,7 +189,7 @@ pub struct Resolution {
 #[derive(Debug, Clone, Serialize)]
 pub struct Led {
     pub index: u32,
-    /// 0 apagado, 1 fijo, 2 ciclo de colores, 3 respiración.
+    /// 0 apagado, 1 fijo, 2 ciclo de colores, 3 respiración, 4 ola (`LED_WAVE`).
     pub mode: u32,
     pub modes: Vec<u32>,
     pub color: [u32; 3],
@@ -363,6 +373,15 @@ pub async fn hardware(vendor: u16, product: u16) -> Result<Option<Hardware>, Str
         });
     }
     leds.sort_by_key(|l| l.index);
+    // Solo con un LED: la ola se escribe en todas las luces del perfil a la vez.
+    if let [led] = leds.as_mut_slice()
+        && let Some(active) = hidpp::wave_active(vendor, product).await
+    {
+        led.modes.push(LED_WAVE);
+        if active {
+            led.mode = LED_WAVE;
+        }
+    }
 
     Ok(Some(Hardware {
         name,
@@ -397,17 +416,64 @@ fn dpi_of(value: &Value<'_>) -> Option<u32> {
     }
 }
 
-async fn commit(conn: &Connection, device: &str) -> Result<(), String> {
-    let device = proxy(conn, device, "org.freedesktop.ratbag1.Device").await?;
-    let code: u32 = device
-        .call("Commit", &())
-        .await
-        .map_err(|e| e.to_string())?;
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(t!("ratbag.commit_rejected", code = code).into_owned())
+/// Si algún perfil tiene cambios que aún no están en el ratón.
+async fn is_dirty(conn: &Connection, device: &str) -> Result<bool, String> {
+    for path in profiles(conn, device).await? {
+        // Sin caché: interesa lo que ratbagd diga en este momento.
+        let p: Proxy<'_> = zbus::proxy::Builder::new(conn)
+            .destination(SERVICE)
+            .and_then(|b| b.path(path.as_str()))
+            .and_then(|b| b.interface("org.freedesktop.ratbag1.Profile"))
+            .map_err(|e| e.to_string())?
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+            .map_err(|e| e.to_string())?;
+        if get(&p, "IsDirty").await? {
+            return Ok(true);
+        }
     }
+    Ok(false)
+}
+
+/// Guarda los cambios en el ratón y espera a que termine. `Commit` responde antes de
+/// escribir y siempre con 0: si la escritura falla, los cambios siguen pendientes.
+async fn commit(conn: &Connection, device: &str) -> Result<(), String> {
+    let d = proxy(conn, device, "org.freedesktop.ratbag1.Device").await?;
+    let code: u32 = d.call("Commit", &()).await.map_err(|e| e.to_string())?;
+    if code != 0 {
+        return Err(t!("ratbag.commit_rejected", code = code).into_owned());
+    }
+    let written = async {
+        // ratbagd no contesta mientras escribe, así que bastan unos pocos intentos.
+        for _ in 0..10 {
+            if !is_dirty(conn, device).await? {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(t!("ratbag.write_failed").into_owned())
+    };
+    tokio::time::timeout(COMMIT_TIMEOUT, written)
+        .await
+        .unwrap_or_else(|_| Err(t!("ratbag.write_failed").into_owned()))
+}
+
+/// Como `commit`, para cambios que no son de la luz. ratbagd reescribe el perfil
+/// entero con la luz que él recuerda, que puede ser anterior a la ola: se repone.
+async fn commit_keeping_wave(
+    conn: &Connection,
+    device: &str,
+    vendor: u16,
+    product: u16,
+) -> Result<(), String> {
+    let wave = hidpp::wave_active(vendor, product).await == Some(true);
+    let result = commit(conn, device).await;
+    if wave && hidpp::wave_active(vendor, product).await == Some(false) {
+        let restored = hidpp::set_wave(vendor, product).await;
+        return result.and(restored);
+    }
+    result
 }
 
 async fn device_or_err(conn: &Connection, vendor: u16, product: u16) -> Result<String, String> {
@@ -416,7 +482,18 @@ async fn device_or_err(conn: &Connection, vendor: u16, product: u16) -> Result<S
         .ok_or_else(|| t!("ratbag.not_supported").into_owned())
 }
 
-pub async fn set_dpi(vendor: u16, product: u16, index: u32, dpi: u32) -> Result<(), String> {
+/// Pone en uso un nivel de DPI y, si se indica `dpi`, cambia antes su valor.
+///
+/// Siempre se activa el nivel: ratbagd no se entera de los cambios hechos con el
+/// botón del ratón, y al guardar lo devuelve al nivel que él cree activo. Sin
+/// activarlo, el cambio de valor no se notaría. También queda como nivel inicial,
+/// el que usa el ratón al conectarse.
+pub async fn use_dpi_level(
+    vendor: u16,
+    product: u16,
+    index: u32,
+    dpi: Option<u32>,
+) -> Result<(), String> {
     let conn = system().await?;
     let device = device_or_err(&conn, vendor, product).await?;
     let (_, profile, _) = active_profile(&conn, &device).await?;
@@ -426,12 +503,51 @@ pub async fn set_dpi(vendor: u16, product: u16, index: u32, dpi: u32) -> Result<
         .get(index as usize)
         .ok_or_else(|| t!("ratbag.no_dpi_level").into_owned())?;
     let r = proxy(&conn, path.as_str(), "org.freedesktop.ratbag1.Resolution").await?;
-    // `Resolution` es de tipo `v` (una variante con `u` o `(uu)` dentro), así
-    // que el valor va envuelto en otra variante.
-    r.set_property("Resolution", Value::Value(Box::new(Value::U32(dpi))))
-        .await
-        .map_err(|e| e.to_string())?;
-    commit(&conn, &device).await
+    if let Some(dpi) = dpi {
+        // `Resolution` es de tipo `v` (una variante con `u` o `(uu)` dentro), así
+        // que el valor va envuelto en otra variante.
+        r.set_property("Resolution", Value::Value(Box::new(Value::U32(dpi))))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    for method in ["SetActive", "SetDefault"] {
+        let _: u32 = r.call(method, &()).await.map_err(|e| e.to_string())?;
+    }
+    commit_keeping_wave(&conn, &device, vendor, product).await
+}
+
+/// Pone al día el estado que recuerda ratbagd con el que usa el ratón, sin escribir
+/// nada en él. Así la siguiente escritura no lo devuelve al nivel anterior.
+/// `profile` es el sector del perfil (1, 2…; los de ROM, desde 0x0101, se ignoran).
+pub async fn sync_active(
+    vendor: u16,
+    product: u16,
+    profile: Option<u16>,
+    dpi: Option<u8>,
+) -> Result<(), String> {
+    let conn = system().await?;
+    let device = device_or_err(&conn, vendor, product).await?;
+    if let Some(index) = profile.and_then(|p| p.checked_sub(1)) {
+        let all = profiles(&conn, &device).await?;
+        if let Some(path) = all.get(index as usize) {
+            let p = proxy(&conn, path.as_str(), "org.freedesktop.ratbag1.Profile").await?;
+            if !get::<bool>(&p, "IsActive").await? {
+                let _: u32 = p.call("SetActive", &()).await.map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    if let Some(level) = dpi {
+        let (_, path, _) = active_profile(&conn, &device).await?;
+        let p = proxy(&conn, &path, "org.freedesktop.ratbag1.Profile").await?;
+        let levels: Vec<OwnedObjectPath> = get(&p, "Resolutions").await?;
+        if let Some(path) = levels.get(level as usize) {
+            let r = proxy(&conn, path.as_str(), "org.freedesktop.ratbag1.Resolution").await?;
+            if !get::<bool>(&r, "IsActive").await? {
+                let _: u32 = r.call("SetActive", &()).await.map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub async fn set_report_rate(vendor: u16, product: u16, rate: u32) -> Result<(), String> {
@@ -442,7 +558,7 @@ pub async fn set_report_rate(vendor: u16, product: u16, rate: u32) -> Result<(),
     p.set_property("ReportRate", rate)
         .await
         .map_err(|e| e.to_string())?;
-    commit(&conn, &device).await
+    commit_keeping_wave(&conn, &device, vendor, product).await
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -460,6 +576,9 @@ pub async fn set_led(
     index: u32,
     led: LedSettings,
 ) -> Result<(), String> {
+    if led.mode == LED_WAVE {
+        return hidpp::set_wave(vendor, product).await;
+    }
     let conn = system().await?;
     let device = device_or_err(&conn, vendor, product).await?;
     let (_, profile, _) = active_profile(&conn, &device).await?;
@@ -608,7 +727,7 @@ pub async fn take_over_button(vendor: u16, product: u16, index: u32) -> Result<S
 
     let name = target.emits().expect("los destinos libres tienen nombre");
     write_button(&conn, &device, index, |_| Some(target.clone())).await?;
-    commit(&conn, &device).await?;
+    commit_keeping_wave(&conn, &device, vendor, product).await?;
     Ok(name)
 }
 
@@ -679,7 +798,7 @@ pub async fn restore_button(
             .await?;
         }
     }
-    commit(&conn, &device).await?;
+    commit_keeping_wave(&conn, &device, vendor, product).await?;
     if let Some(device_backups) = backups.get_mut(&key) {
         device_backups.remove(&index);
         save_backups(&backups)?;
@@ -774,7 +893,7 @@ mod live {
     async fn live_set_same_dpi() {
         let hw = super::hardware(0x046d, 0xc08b).await.unwrap().unwrap();
         let level = hw.resolutions.iter().find(|r| r.active).unwrap();
-        super::set_dpi(0x046d, 0xc08b, level.index, level.dpi)
+        super::use_dpi_level(0x046d, 0xc08b, level.index, Some(level.dpi))
             .await
             .unwrap();
         let after = super::hardware(0x046d, 0xc08b).await.unwrap().unwrap();
@@ -788,5 +907,43 @@ mod live {
     async fn live_read_g502() {
         let hw = super::hardware(0x046d, 0xc08b).await.unwrap();
         println!("{}", serde_json::to_string_pretty(&hw).unwrap());
+    }
+
+    /// Con un G203 conectado: la ola sobrevive a otros cambios y se puede volver a
+    /// ella. Escribe en el ratón y lo deja en la ola.
+    #[tokio::test]
+    #[ignore]
+    async fn live_wave_g203() {
+        const ID: (u16, u16) = (0x046d, 0xc092);
+        let read = || async { super::hardware(ID.0, ID.1).await.unwrap().unwrap() };
+        let set = |mode| {
+            let led = super::LedSettings {
+                mode,
+                color: [255, 0, 0],
+                duration: 3000,
+                brightness: 255,
+            };
+            super::set_led(ID.0, ID.1, 0, led)
+        };
+        let before = read().await;
+        assert!(before.leds[0].modes.contains(&super::LED_WAVE));
+        println!("al empezar: modo {}", before.leds[0].mode);
+
+        set(1).await.unwrap();
+        assert_eq!(read().await.leds[0].mode, 1);
+        set(super::LED_WAVE).await.unwrap();
+        assert_eq!(read().await.leds[0].mode, super::LED_WAVE);
+
+        // ratbagd aún recuerda el rojo; el mismo DPI obliga a reescribir el perfil.
+        let level = before.resolutions.iter().find(|r| r.active).unwrap();
+        super::use_dpi_level(ID.0, ID.1, level.index, Some(level.dpi))
+            .await
+            .unwrap();
+        let after = read().await;
+        assert_eq!(after.leds[0].mode, super::LED_WAVE);
+        let dpi = |h: &super::Hardware| -> Vec<_> {
+            h.resolutions.iter().map(|r| (r.dpi, r.active)).collect()
+        };
+        assert_eq!(dpi(&before), dpi(&after));
     }
 }

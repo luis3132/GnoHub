@@ -15,6 +15,7 @@ import type {
   ServiceStatus,
   SystemStatus,
   UpdateInfo,
+  WatchStatus,
 } from "./types";
 
 // Fuera de Tauri (vista previa en el navegador) se usa un backend simulado.
@@ -33,6 +34,13 @@ export async function onUpdateProgress(cb: (p: { downloaded: number; total: numb
   return listen<{ downloaded: number; total: number | null }>("gnohub-update-progress", (e) => cb(e.payload));
 }
 
+/** El ratón cambió por sí mismo (botón de DPI o de perfil). */
+export async function onHardwareChanged(cb: (d: { vendor: number; product: number }) => void) {
+  if (!inTauri) return;
+  const { listen } = await import("@tauri-apps/api/event");
+  await listen<{ vendor: number; product: number }>("gnohub-hardware-changed", (e) => cb(e.payload));
+}
+
 export const api = {
   /** Registra un error de la interfaz en la salida estándar de error de la app. */
   logError: (message: string) => invoke<void>("log_frontend_error", { message }).catch(() => {}),
@@ -42,14 +50,21 @@ export const api = {
   listDevices: () => invoke<DeviceSummary[]>("list_devices"),
   lockedDevices: () => invoke<LockedDevice[]>("locked_devices"),
   grantAccess: (vendor: number, product: number) => invoke<void>("grant_access", { vendor, product }),
+  hardwareWatch: (vendor: number, product: number) => invoke<WatchStatus>("hardware_watch", { vendor, product }),
+  grantHidraw: (vendor: number, product: number) => invoke<void>("grant_hidraw", { vendor, product }),
   installedApps: () => invoke<InstalledApp[]>("installed_apps"),
   installedGames: () => invoke<Game[]>("installed_games"),
   focusStatus: () => invoke<FocusStatus>("focus_status"),
   enableGnomeExtension: () => invoke<FocusStatus>("enable_gnome_extension"),
   deviceDefinitions: () => invoke<{ definitions: Definition[]; errors: string[] }>("device_definitions"),
+  /** Descarga del repo de GitHub las definiciones nuevas o cambiadas. */
+  definitionsDownload: () => invoke<{ updated: string[]; skipped: string[] }>("definitions_download"),
+  /** Importa definiciones de archivos (contenido en base64); devuelve los modelos. */
+  definitionsImport: (files: { name: string; data: string }[]) => invoke<string[]>("definitions_import", { files }),
   hardware: (vendor: number, product: number) => invoke<Hardware | null>("hardware", { vendor, product }),
-  setDpi: (vendor: number, product: number, index: number, dpi: number) =>
-    invoke<void>("set_dpi", { vendor, product, index, dpi }),
+  /** Pone en uso un nivel de DPI; con `dpi`, cambia también su valor. */
+  useDpiLevel: (vendor: number, product: number, index: number, dpi?: number) =>
+    invoke<void>("use_dpi_level", { vendor, product, index, dpi: dpi ?? null }),
   setReportRate: (vendor: number, product: number, rate: number) =>
     invoke<void>("set_report_rate", { vendor, product, rate }),
   takeOverButton: (vendor: number, product: number, index: number) =>

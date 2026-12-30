@@ -124,6 +124,9 @@ export interface Definition {
   source: string;
 }
 
+/** Si se reciben en tiempo real los cambios hechos con los botones del ratón. */
+export type WatchStatus = "watching" | "no_access" | "unsupported";
+
 export interface Resolution {
   index: number;
   dpi: number;
@@ -154,7 +157,7 @@ export interface HwButton {
 
 export interface Led {
   index: number;
-  /** 0 apagado, 1 fijo, 2 ciclo de colores, 3 respiración. */
+  /** 0 apagado, 1 fijo, 2 ciclo de colores, 3 respiración, 4 ola de colores. */
   mode: number;
   modes: number[];
   color: [number, number, number];
