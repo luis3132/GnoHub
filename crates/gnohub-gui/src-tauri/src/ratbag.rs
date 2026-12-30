@@ -6,11 +6,13 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use evdev::KeyCode;
 use gnohub_core::key_name;
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
+use zbus::proxy::CacheProperties;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, Proxy};
 
@@ -40,6 +42,9 @@ const FREE_KEYS: [KeyCode; 12] = [
     KeyCode::KEY_F23,
     KeyCode::KEY_F24,
 ];
+
+/// Cuánto se espera a que ratbagd termine de escribir en el ratón.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Función de un botón en la memoria del ratón (`Mapping` de libratbag).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,17 +402,47 @@ fn dpi_of(value: &Value<'_>) -> Option<u32> {
     }
 }
 
-async fn commit(conn: &Connection, device: &str) -> Result<(), String> {
-    let device = proxy(conn, device, "org.freedesktop.ratbag1.Device").await?;
-    let code: u32 = device
-        .call("Commit", &())
-        .await
-        .map_err(|e| e.to_string())?;
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(t!("ratbag.commit_rejected", code = code).into_owned())
+/// Si algún perfil tiene cambios que aún no están en el ratón.
+async fn is_dirty(conn: &Connection, device: &str) -> Result<bool, String> {
+    for path in profiles(conn, device).await? {
+        // Sin caché: interesa lo que ratbagd diga en este momento.
+        let p: Proxy<'_> = zbus::proxy::Builder::new(conn)
+            .destination(SERVICE)
+            .and_then(|b| b.path(path.as_str()))
+            .and_then(|b| b.interface("org.freedesktop.ratbag1.Profile"))
+            .map_err(|e| e.to_string())?
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+            .map_err(|e| e.to_string())?;
+        if get(&p, "IsDirty").await? {
+            return Ok(true);
+        }
     }
+    Ok(false)
+}
+
+/// Guarda los cambios en el ratón y espera a que termine. `Commit` responde antes de
+/// escribir y siempre con 0: si la escritura falla, los cambios siguen pendientes.
+async fn commit(conn: &Connection, device: &str) -> Result<(), String> {
+    let d = proxy(conn, device, "org.freedesktop.ratbag1.Device").await?;
+    let code: u32 = d.call("Commit", &()).await.map_err(|e| e.to_string())?;
+    if code != 0 {
+        return Err(t!("ratbag.commit_rejected", code = code).into_owned());
+    }
+    let written = async {
+        // ratbagd no contesta mientras escribe, así que bastan unos pocos intentos.
+        for _ in 0..10 {
+            if !is_dirty(conn, device).await? {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(t!("ratbag.write_failed").into_owned())
+    };
+    tokio::time::timeout(COMMIT_TIMEOUT, written)
+        .await
+        .unwrap_or_else(|_| Err(t!("ratbag.write_failed").into_owned()))
 }
 
 async fn device_or_err(conn: &Connection, vendor: u16, product: u16) -> Result<String, String> {

@@ -78,6 +78,9 @@ ratbag.no_profiles:
 ratbag.commit_rejected:
   en: "the mouse rejected the changes (code %{code})"
   es: "el ratón rechazó los cambios (código %{code})"
+ratbag.write_failed:
+  en: "the mouse did not save the changes; try again or replug it"
+  es: "el ratón no guardó los cambios; inténtalo otra vez o vuelve a conectarlo"
 ratbag.not_supported:
   en: "ratbagd does not recognise this device"
   es: "ratbagd no reconoce este dispositivo"
