@@ -5,6 +5,7 @@
   // etiquetas se colocan en sus guías y la pieza se ilumina. Con una imagen
   // normal se usan las coordenadas `x`, `y` de la definición.
 
+  import { untrack } from "svelte";
   import { t } from "../i18n/index.svelte";
   import type { ButtonRow } from "../rows";
   import type { Led } from "../types";
@@ -43,6 +44,20 @@
   let frame = $state<HTMLDivElement>();
   let host = $state<HTMLDivElement>();
   let anchors = $state<Record<string, Anchor>>({});
+  // Modos de `Led.mode`.
+  const CYCLE = 2;
+  const BREATHING = 3;
+  const WAVE = 4;
+  const RAINBOW = ["#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff", "#ff0000"];
+  /** El ratón no dice cuánto dura una vuelta de la ola; es una aproximación. */
+  const WAVE_MS = 4000;
+
+  function ledSwatch(led: Led): string {
+    if (led.mode === 0) return "transparent";
+    if (led.mode === WAVE || led.mode === CYCLE) return `conic-gradient(${RAINBOW.join(",")})`;
+    return `rgb(${led.color.join(",")})`;
+  }
+
   let ledAnchors = $state<Record<number, Anchor>>({});
   /** Sin sitio para las etiquetas laterales: marcas sobre las piezas, sin líneas guía. */
   let compact = $state(false);
@@ -90,7 +105,8 @@
     if (!host) return;
     const root = svg ? sanitize(svg) : null;
     host.replaceChildren(...(root ? [document.importNode(root, true)] : []));
-    measure();
+    // Medir no debe rehacer el dibujo: se perderían los colores ya puestos.
+    untrack(measure);
   });
 
   const el = (id: string) => host?.querySelector<SVGGraphicsElement>(`[id="${id}"]`) ?? null;
@@ -103,9 +119,10 @@
     const svgBox = host.querySelector("svg")?.getBoundingClientRect();
     const center = svgBox ? svgBox.left + svgBox.width / 2 : base.left + base.width / 2;
     const at = (id: string): Anchor | null => {
-      // En modo compacto la marca va en el centro de la pieza.
+      // En modo compacto la marca va en el centro de la pieza, o en `-mark` si
+      // ahí taparía el dibujo.
       if (compact) {
-        const shape = el(id);
+        const shape = el(`${id}-mark`) ?? el(id);
         if (!shape) return null;
         const r = shape.getBoundingClientRect();
         return { x: r.left + r.width / 2 - base.left, y: r.top + r.height / 2 - base.top, side: "right" };
@@ -189,12 +206,77 @@
       if (ledLeader) paint(ledLeader, "display", compact ? "none" : null);
       const ring = el(`led${led.index}`);
       if (ring) {
-        paint(ring, "stroke", led.mode === 0 ? null : `rgb(${led.color.join(",")})`);
         ring.style.cursor = "pointer";
         ring.onclick = () => onselectled(led.index);
         paint(ring, "filter", selectedLed === led.index ? `drop-shadow(0 0 3px ${text})` : null);
       }
     }
+  });
+
+  /** Degradado que recorre la pieza de lado a lado, para la ola. */
+  function waveGradient(ring: SVGGraphicsElement, id: string, moving: boolean, frames: Map<string, number>): SVGElement {
+    const make = (tag: string, attrs: Record<string, string | number>) => {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+      return node;
+    };
+    const { x, width } = ring.getBBox();
+    const gradient = make("linearGradient", {
+      id,
+      gradientUnits: "userSpaceOnUse",
+      spreadMethod: "repeat",
+      x1: x,
+      x2: x + width,
+      y1: 0,
+      y2: 0,
+    });
+    RAINBOW.forEach((color, i) =>
+      gradient.append(make("stop", { offset: i / (RAINBOW.length - 1), "stop-color": color })),
+    );
+    if (moving) {
+      // A mano: WebKitGTK, el motor de la app, no mueve los degradados con <animateTransform>.
+      const step = (now: number) => {
+        gradient.setAttribute("gradientTransform", `translate(${((now % WAVE_MS) / WAVE_MS) * width} 0)`);
+        frames.set(id, requestAnimationFrame(step));
+      };
+      frames.set(id, requestAnimationFrame(step));
+    }
+    return gradient;
+  }
+
+  // Los LED del dibujo hacen el efecto que tiene puesto el ratón.
+  $effect(() => {
+    if (!host) return;
+    void svg;
+    const moving = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const running: Animation[] = [];
+    const added: SVGElement[] = [];
+    const frames = new Map<string, number>();
+    for (const led of leds) {
+      const ring = el(`led${led.index}`) as SVGGraphicsElement | null;
+      if (!ring) continue;
+      const timing = { duration: led.duration || 3000, iterations: Infinity };
+      if (led.mode === WAVE) {
+        const id = `gnohub-wave-${led.index}`;
+        const gradient = waveGradient(ring, id, moving, frames);
+        ring.before(gradient);
+        added.push(gradient);
+        paint(ring, "stroke", `url(#${id})`);
+      } else if (led.mode === CYCLE) {
+        paint(ring, "stroke", RAINBOW[0]);
+        if (moving) running.push(ring.animate({ stroke: RAINBOW }, timing));
+      } else {
+        paint(ring, "stroke", led.mode === 0 ? null : `rgb(${led.color.join(",")})`);
+        if (led.mode === BREATHING && moving) {
+          running.push(ring.animate({ strokeOpacity: [0.1, 1, 0.1], easing: "ease-in-out" }, timing));
+        }
+      }
+    }
+    return () => {
+      running.forEach((a) => a.cancel());
+      frames.forEach((f) => cancelAnimationFrame(f));
+      added.forEach((n) => n.remove());
+    };
   });
 
   const freeRows = $derived(rows.filter((r) => !anchors[r.key] && r.x != null && r.y != null));
@@ -239,7 +321,7 @@
           style:top="{a.y}px"
           onclick={() => onselectled(led.index)}
         >
-          <span class="swatch" style:background={led.mode === 0 ? "transparent" : `rgb(${led.color.join(",")})`}></span>
+          <span class="swatch" style:background={ledSwatch(led)}></span>
           {#if !compact}<span class="desc">{t("led.title", { n: led.index + 1 })}</span>{/if}
         </button>
       {/if}

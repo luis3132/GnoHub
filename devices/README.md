@@ -15,6 +15,8 @@ convención que Piper queda interactivo:
 - `buttonN-path`: su línea guía.
 - `buttonN-leader`: el punto donde termina la línea y va la etiqueta.
 - `ledN`, `ledN-path`, `ledN-leader`: lo mismo para los LED.
+- `buttonN-mark`, `ledN-mark` (opcional): dónde va la marca en ventanas estrechas,
+  si en el centro de la pieza taparía el dibujo.
 
 Con una imagen PNG, o un SVG sin esa convención, usa `x` e `y` en cada botón para
 colocar las marcas.
