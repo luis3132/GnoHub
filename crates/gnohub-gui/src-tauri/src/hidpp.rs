@@ -5,7 +5,8 @@
 //! notifica por su nodo `hidraw`: aquí se escucha, se pone al día a ratbagd y se
 //! avisa a la interfaz.
 //!
-//! Solo se envían consultas; las escrituras siguen pasando por ratbagd.
+//! También lee y escribe el efecto «ola de colores», que ratbagd no conoce (lo da
+//! por apagado). Es la única escritura que no pasa por ratbagd.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -23,12 +24,20 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 use crate::ratbag;
+use rust_i18n::t;
 
 const SHORT: u8 = 0x10;
 const LONG: u8 = 0x11;
 /// Función «perfiles en memoria»: la que notifica DPI y perfil.
 const ONBOARD_PROFILES: u16 = 0x8100;
+const GET_INFO: u8 = 0x00;
+const SET_CURRENT_PROFILE: u8 = 0x30;
 const GET_CURRENT_PROFILE: u8 = 0x40;
+const MEMORY_READ: u8 = 0x50;
+const MEMORY_WRITE_START: u8 = 0x60;
+const MEMORY_WRITE: u8 = 0x70;
+const MEMORY_WRITE_END: u8 = 0x80;
+const SET_CURRENT_DPI_INDEX: u8 = 0xc0;
 const GET_CURRENT_DPI_INDEX: u8 = 0xb0;
 const EVENT_PROFILE: u8 = 0x00;
 const EVENT_DPI: u8 = 0x10;
@@ -87,6 +96,50 @@ fn find_node(vendor: u16, product: u16) -> Option<PathBuf> {
         .map(|e| Path::new("/dev").join(e.file_name()))
 }
 
+/// Lo que cabe en un informe largo.
+const CHUNK: usize = 16;
+/// Primer perfil de fábrica, y desde qué sector son de solo lectura.
+const ROM_PROFILE: u16 = 0x0101;
+const FIRST_ROM_SECTOR: u16 = 0x0100;
+/// Dónde guarda un perfil sus luces: dos LED y sus dos copias alternativas.
+const LEDS: usize = 208;
+const LED_SIZE: usize = 11;
+const LED_COUNT: usize = 4;
+const LED_WAVE: u8 = 0x04;
+/// Tamaños de sector con el formato de perfil que se conoce.
+const SECTOR_SIZES: [usize; 2] = [255, 256];
+
+fn be_bytes(values: &[u16]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_be_bytes()).collect()
+}
+
+/// CRC-CCITT, el que cierra cada sector.
+fn crc(data: &[u8]) -> u16 {
+    data.iter().fold(0xffff, |crc, byte| {
+        (0..8).fold(crc ^ (u16::from(*byte) << 8), |c, _| {
+            if c & 0x8000 == 0 {
+                c << 1
+            } else {
+                (c << 1) ^ 0x1021
+            }
+        })
+    })
+}
+
+/// El mismo perfil con todas sus luces en `wave`. `None` si su suma de control no
+/// cuadra: no es un perfil que se entienda, y no se debe escribir.
+fn with_wave(profile: &[u8], wave: &[u8; LED_SIZE]) -> Option<Vec<u8>> {
+    let end = profile.len().checked_sub(2)?;
+    if end < LEDS + LED_SIZE * LED_COUNT || crc(&profile[..end]).to_be_bytes() != profile[end..] {
+        return None;
+    }
+    let mut out = profile.to_vec();
+    out[LEDS..LEDS + LED_SIZE * LED_COUNT].copy_from_slice(&wave.repeat(LED_COUNT));
+    let sum = crc(&out[..end]).to_be_bytes();
+    out[end..].copy_from_slice(&sum);
+    Some(out)
+}
+
 struct Mouse {
     node: AsyncFd<File>,
     /// 0xff en ratones con cable.
@@ -133,11 +186,12 @@ async fn request(
     index: u8,
     feature: u8,
     function: u8,
-    params: [u8; 2],
+    params: &[u8],
 ) -> Option<Vec<u8>> {
     let address = function | SOFTWARE_ID;
     let mut msg = [0u8; 20];
-    msg[..6].copy_from_slice(&[LONG, index, feature, address, params[0], params[1]]);
+    msg[..4].copy_from_slice(&[LONG, index, feature, address]);
+    msg[4..4 + params.len()].copy_from_slice(params);
     node.get_ref().write_all(&msg).ok()?;
     tokio::time::timeout(REPLY_TIMEOUT, async {
         loop {
@@ -166,7 +220,7 @@ impl Mouse {
         let [hi, lo] = ONBOARD_PROFILES.to_be_bytes();
         for index in [0xff, 0x00, 0x01] {
             // Función raíz (0): en qué índice está cada función del ratón.
-            if let Some(reply) = request(&node, index, 0, 0, [hi, lo]).await
+            if let Some(reply) = request(&node, index, 0, 0, &[hi, lo]).await
                 && let Some(&feature) = reply.first().filter(|f| **f != 0)
             {
                 return Some(Self {
@@ -179,22 +233,141 @@ impl Mouse {
         None
     }
 
+    async fn call(&self, function: u8, params: &[u8]) -> Option<Vec<u8>> {
+        request(&self.node, self.index, self.feature, function, params).await
+    }
+
     async fn get(&self, function: u8) -> Option<Vec<u8>> {
-        request(&self.node, self.index, self.feature, function, [0, 0]).await
+        self.call(function, &[]).await
+    }
+
+    /// 16 bytes de un sector de la memoria del ratón.
+    async fn read_chunk(&self, sector: u16, offset: u16) -> Option<Vec<u8>> {
+        let mut chunk = self
+            .call(MEMORY_READ, &be_bytes(&[sector, offset]))
+            .await
+            .filter(|d| d.len() >= CHUNK)?;
+        chunk.truncate(CHUNK);
+        Some(chunk)
+    }
+
+    async fn read_sector(&self, sector: u16, size: usize) -> Option<Vec<u8>> {
+        let mut data = vec![0; size];
+        let mut offset = 0;
+        while offset < size {
+            // El ratón rechaza leer más allá del final: el último trozo se solapa.
+            let start = offset.min(size - CHUNK);
+            let chunk = self.read_chunk(sector, start.try_into().ok()?).await?;
+            data[start..start + CHUNK].copy_from_slice(&chunk);
+            offset += CHUNK;
+        }
+        Some(data)
+    }
+
+    async fn write_sector(&self, sector: u16, data: &[u8]) -> Option<()> {
+        let size = data.len().try_into().ok()?;
+        self.call(MEMORY_WRITE_START, &be_bytes(&[sector, 0, size]))
+            .await?;
+        for part in data.chunks(CHUNK) {
+            let mut chunk = [0xff; CHUNK];
+            chunk[..part.len()].copy_from_slice(part);
+            self.call(MEMORY_WRITE, &chunk).await?;
+        }
+        self.get(MEMORY_WRITE_END).await.map(|_| ())
+    }
+
+    /// La luz de fábrica, si es la ola de colores.
+    async fn factory_wave(&self) -> Option<[u8; LED_SIZE]> {
+        let chunk = self.read_chunk(ROM_PROFILE, LEDS as u16).await?;
+        chunk[..LED_SIZE]
+            .try_into()
+            .ok()
+            .filter(|led: &[u8; LED_SIZE]| led[0] == LED_WAVE)
+    }
+
+    async fn profile_sector(&self) -> Option<u16> {
+        let d = self.get(GET_CURRENT_PROFILE).await?;
+        Some(u16::from_be_bytes([*d.first()?, *d.get(1)?]))
+    }
+
+    async fn wave_active(&self) -> Option<bool> {
+        let sector = self.profile_sector().await?;
+        Some(self.read_chunk(sector, LEDS as u16).await?[0] == LED_WAVE)
+    }
+
+    /// Copia la ola de fábrica al perfil en uso, sin tocar nada más de él.
+    async fn write_wave(&self) -> Option<()> {
+        let wave = self.factory_wave().await?;
+        let sector = self.profile_sector().await?;
+        if sector >= FIRST_ROM_SECTOR {
+            // Usa un perfil de fábrica, que no se puede escribir.
+            return self.wave_active().await?.then_some(());
+        }
+        let info = self.get(GET_INFO).await?;
+        let size = usize::from(u16::from_be_bytes([*info.get(7)?, *info.get(8)?]));
+        if !SECTOR_SIZES.contains(&size) {
+            return None;
+        }
+        let current = self.read_sector(sector, size).await?;
+        let updated = with_wave(&current, &wave)?;
+        if updated == current {
+            return Some(());
+        }
+        let level = self.get(GET_CURRENT_DPI_INDEX).await?.first().copied()?;
+        self.write_sector(sector, &updated).await?;
+        if self.read_sector(sector, size).await? != updated {
+            return None;
+        }
+        // El ratón aplica el perfil al elegirlo, y entonces vuelve a su DPI inicial.
+        self.call(SET_CURRENT_PROFILE, &be_bytes(&[sector])).await?;
+        self.call(SET_CURRENT_DPI_INDEX, &[level]).await.map(|_| ())
     }
 
     /// Perfil y nivel de DPI que el ratón usa ahora.
     async fn current(&self) -> (Option<u16>, Option<u8>) {
-        let profile = self
-            .get(GET_CURRENT_PROFILE)
-            .await
-            .and_then(|d| Some(u16::from_be_bytes([*d.first()?, *d.get(1)?])));
+        let profile = self.profile_sector().await;
         let dpi = self
             .get(GET_CURRENT_DPI_INDEX)
             .await
             .and_then(|d| d.first().copied());
         (profile, dpi)
     }
+}
+
+/// Abre el nodo HID++ del ratón. `None` si no lo tiene.
+fn open_node(vendor: u16, product: u16) -> Option<std::io::Result<File>> {
+    let path = find_node(vendor, product)?;
+    Some(
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(O_NONBLOCK)
+            .open(path),
+    )
+}
+
+/// Las respuestas del ratón llegan a todos los que lo tienen abierto: de una en una.
+static LIGHTING: Mutex<()> = Mutex::const_new(());
+
+/// Si el ratón muestra la ola de colores. `None` si no la trae de fábrica o no hay
+/// permiso para preguntárselo.
+pub async fn wave_active(vendor: u16, product: u16) -> Option<bool> {
+    let _guard = LIGHTING.lock().await;
+    let mouse = Mouse::open(open_node(vendor, product)?.ok()?).await?;
+    mouse.factory_wave().await?;
+    mouse.wave_active().await
+}
+
+/// Guarda la ola de colores en el perfil en uso del ratón.
+pub async fn set_wave(vendor: u16, product: u16) -> Result<(), String> {
+    let _guard = LIGHTING.lock().await;
+    let write = async {
+        let mouse = Mouse::open(open_node(vendor, product)?.ok()?).await?;
+        mouse.write_wave().await
+    };
+    write
+        .await
+        .ok_or_else(|| t!("ratbag.wave_failed").into_owned())
 }
 
 /// Pasa a ratbagd el estado real del ratón y avisa a la interfaz.
@@ -233,18 +406,10 @@ pub async fn hardware_watch(app: AppHandle, vendor: u16, product: u16) -> WatchS
     {
         return WatchStatus::Watching;
     }
-    let Some(path) = find_node(vendor, product) else {
-        return WatchStatus::Unsupported;
-    };
-    let file = match std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(O_NONBLOCK)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => return WatchStatus::NoAccess,
-        Err(_) => return WatchStatus::Unsupported,
+    let file = match open_node(vendor, product) {
+        Some(Ok(file)) => file,
+        Some(Err(e)) if e.kind() == ErrorKind::PermissionDenied => return WatchStatus::NoAccess,
+        _ => return WatchStatus::Unsupported,
     };
     let Some(mouse) = Mouse::open(file).await else {
         return WatchStatus::Unsupported;
@@ -273,6 +438,27 @@ mod tests {
         assert!(speaks_hidpp(&[0x06, 0x00, 0xff, 0x09, 0x02, 0x85, 0x11]));
         // Un ratón normal (página «escritorio»).
         assert!(!speaks_hidpp(&[0x05, 0x01, 0x09, 0x02, 0xa1, 0x01]));
+    }
+
+    #[test]
+    fn writes_only_the_lights_of_a_profile() {
+        // Valor de referencia de CRC-CCITT con inicio 0xffff.
+        assert_eq!(crc(b"123456789"), 0x29b1);
+
+        let wave = [LED_WAVE, 0, 0, 0, 0, 0, 0, 0x40, 1, 0, 0x1f];
+        let mut profile: Vec<u8> = (0..=254).collect();
+        assert_eq!(with_wave(&profile, &wave), None, "suma de control mala");
+
+        let sum = crc(&profile[..253]).to_be_bytes();
+        profile[253..].copy_from_slice(&sum);
+        let out = with_wave(&profile, &wave).unwrap();
+        assert_eq!(out[..LEDS], profile[..LEDS]);
+        assert_eq!(out[LEDS..252], wave.repeat(4));
+        assert_eq!(out[252], profile[252]);
+        assert_eq!(crc(&out[..253]).to_be_bytes(), out[253..]);
+        // Ya puesta: no hay nada que escribir.
+        assert_eq!(with_wave(&out, &wave).unwrap(), out);
+        assert_eq!(with_wave(&[1, 2], &wave), None);
     }
 
     #[test]

@@ -81,6 +81,9 @@ ratbag.commit_rejected:
 ratbag.write_failed:
   en: "the mouse did not save the changes; try again or replug it"
   es: "el ratón no guardó los cambios; inténtalo otra vez o vuelve a conectarlo"
+ratbag.wave_failed:
+  en: "could not save the colour wave to the mouse; try again or replug it"
+  es: "no se pudo guardar la ola de colores en el ratón; inténtalo otra vez o vuelve a conectarlo"
 ratbag.not_supported:
   en: "ratbagd does not recognise this device"
   es: "ratbagd no reconoce este dispositivo"

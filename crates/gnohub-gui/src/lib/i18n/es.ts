@@ -124,7 +124,7 @@ export const es: Dictionary = {
   led: {
     title: "LED {n}",
     effect: "Efecto",
-    modes: { "0": "Apagado", "1": "Color fijo", "2": "Ciclo de colores", "3": "Respiración" },
+    modes: { "0": "Apagado", "1": "Color fijo", "2": "Ciclo de colores", "3": "Respiración", "4": "Ola de colores" },
     color: "Color",
     pickColor: "Elegir color",
     duration: "Duración de cada ciclo: {seconds} s",

@@ -123,7 +123,7 @@ export const en = {
   led: {
     title: "LED {n}",
     effect: "Effect",
-    modes: { "0": "Off", "1": "Solid colour", "2": "Colour cycle", "3": "Breathing" },
+    modes: { "0": "Off", "1": "Solid colour", "2": "Colour cycle", "3": "Breathing", "4": "Colour wave" },
     color: "Colour",
     pickColor: "Pick a colour",
     duration: "Cycle duration: {seconds} s",
