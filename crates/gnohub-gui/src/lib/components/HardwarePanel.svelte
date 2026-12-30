@@ -22,6 +22,18 @@
       busy = false;
     }
   }
+
+  async function allowLive() {
+    busy = true;
+    try {
+      await api.grantHidraw(entry.vendor, entry.product);
+      await app.watchHardware(entry);
+    } catch (e) {
+      app.notify("error", String(e));
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 <section class="hw" aria-label={t("hardware.dpi")}>
@@ -29,22 +41,34 @@
     <span class="title">{t("hardware.dpi")}</span>
     <div class="levels">
       {#each levels as level (level.index)}
-        <label class="level" class:active={level.active}>
+        <div class="level" class:active={level.active}>
           <select
             value={level.dpi}
             disabled={busy}
             aria-label={t("hardware.dpiLevel", { n: level.index + 1 })}
             onchange={(e) => {
               const dpi = Number(e.currentTarget.value);
-              apply(() => api.setDpi(entry.vendor, entry.product, level.index, dpi), t("hardware.dpiChanged", { dpi }));
+              apply(() => api.useDpiLevel(entry.vendor, entry.product, level.index, dpi), t("hardware.dpiChanged", { dpi }));
             }}
           >
             {#each hardware.dpi_values as dpi (dpi)}
               <option value={dpi}>{dpi}</option>
             {/each}
           </select>
-          {#if level.active}<span class="now">{t("hardware.current")}</span>{/if}
-        </label>
+          {#if level.active}
+            <span class="now">{t("hardware.current")}</span>
+          {:else}
+            <button
+              type="button"
+              class="ghost use"
+              disabled={busy}
+              onclick={() =>
+                apply(() => api.useDpiLevel(entry.vendor, entry.product, level.index), t("hardware.dpiChanged", { dpi: level.dpi }))}
+            >
+              {t("hardware.use")}
+            </button>
+          {/if}
+        </div>
       {/each}
     </div>
   </div>
@@ -67,6 +91,13 @@
     </label>
   {/if}
 
+  {#if app.watch[entry.key] === "no_access"}
+    <div class="live">
+      <span class="hint">{t("hardware.liveHint")}</span>
+      <button type="button" disabled={busy} onclick={allowLive}>{t("hardware.liveAllow")}</button>
+    </div>
+  {/if}
+
   <p class="hint">
     {t("hardware.savedNow", { profile: hardware.profile + 1, profiles: hardware.profiles })}
   </p>
@@ -76,7 +107,7 @@
   .hw {
     display: flex;
     flex-wrap: wrap;
-    align-items: end;
+    align-items: start;
     gap: 14px 24px;
     padding: 12px 14px;
     margin-bottom: 16px;
@@ -101,21 +132,38 @@
   }
 
   .level {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
   }
 
   .level.active select {
     border-color: var(--signal);
   }
 
-  .now {
-    color: var(--signal);
+  .now,
+  .use {
+    padding: 2px 8px;
     font-size: 12px;
+    line-height: 1.4;
   }
 
-  .hint {
+  .now {
+    color: var(--signal);
+  }
+
+  .live {
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .live button {
+    flex-shrink: 0;
+  }
+
+  p.hint {
     flex-basis: 100%;
   }
 </style>

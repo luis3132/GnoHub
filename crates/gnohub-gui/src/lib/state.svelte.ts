@@ -1,7 +1,7 @@
 // Estado global de la interfaz: la configuración en edición, lo guardado y
 // lo que se sabe del sistema.
 
-import { api } from "./api";
+import { api, onHardwareChanged } from "./api";
 import { t } from "./i18n/index.svelte";
 import { REF_FIELDS } from "./actions";
 import { deviceKey } from "./keys";
@@ -18,6 +18,7 @@ import type {
   LockedDevice,
   MacroRef,
   SystemStatus,
+  WatchStatus,
 } from "./types";
 
 export type View = { kind: "device"; key: string } | { kind: "macros"; name?: string } | { kind: "settings" };
@@ -50,6 +51,7 @@ class AppState {
   definitionErrors = $state<string[]>([]);
   /** Hardware por dispositivo (`null` si ratbagd no lo soporta). */
   hardware = $state<Record<string, Hardware | null>>({});
+  watch = $state<Record<string, WatchStatus>>({});
   /** Dibujo de Piper por dispositivo (`null` si no hay). */
   piperSvgs = $state<Record<string, string | null>>({});
   keys = $state<string[]>([]);
@@ -89,6 +91,7 @@ class AppState {
   });
 
   async init() {
+    await onHardwareChanged(({ vendor, product }) => this.loadHardware({ key: deviceKey(vendor, product), vendor, product }));
     try {
       const [loaded, devices, locked, keys] = await Promise.all([
         api.loadConfig(),
@@ -141,9 +144,15 @@ class AppState {
     this.piperSvgs[entry.key] = await api.piperSvg(entry.vendor, entry.product).catch(() => null);
   }
 
+  /** Escucha los cambios que haga el propio ratón (botón de DPI o de perfil). */
+  async watchHardware(entry: { key: string; vendor: number; product: number }) {
+    this.watch[entry.key] = await api.hardwareWatch(entry.vendor, entry.product).catch(() => "unsupported" as const);
+  }
+
   async loadHardware(entry: { key: string; vendor: number; product: number }) {
     try {
       this.hardware[entry.key] = await api.hardware(entry.vendor, entry.product);
+      if (this.hardware[entry.key]) void this.watchHardware(entry);
     } catch (e) {
       this.hardware[entry.key] = null;
       this.notify("error", t("app.hardwareReadFailed", { error: String(e) }));

@@ -124,6 +124,9 @@ export interface Definition {
   source: string;
 }
 
+/** Si se reciben en tiempo real los cambios hechos con los botones del ratón. */
+export type WatchStatus = "watching" | "no_access" | "unsupported";
+
 export interface Resolution {
   index: number;
   dpi: number;

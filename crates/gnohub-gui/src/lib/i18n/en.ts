@@ -109,6 +109,9 @@ export const en = {
     handledByFirmware: "Handled by the firmware",
   },
   hardware: {
+    liveHint: "When you change the DPI with the mouse button, GnoHub can't tell: it needs permission to listen to the mouse.",
+    liveAllow: "Show changes live",
+    use: "Use",
     dpi: "DPI",
     dpiLevel: "DPI of level {n}",
     current: "current",

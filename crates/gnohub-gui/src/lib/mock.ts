@@ -83,6 +83,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         { name: "AT Translated Set 2 keyboard", vendor: 1, product: 1, kind: "keyboard", node_names: ["AT Translated Set 2 keyboard"] },
         { name: "Razer DeathAdder V2", vendor: 0x1532, product: 0x0084, kind: "mouse", node_names: ["Razer DeathAdder V2"] },
       ];
+    case "hardware_watch":
+      return "no_access";
+    case "grant_hidraw":
     case "grant_access":
       return null;
     case "installed_games":
@@ -112,7 +115,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const load = DEV_SVGS["/dev-assets/piper-046d-c08b.svg"];
       return args.vendor === 0x046d && load ? await load() : null;
     }
-    case "set_dpi":
+    case "use_dpi_level":
     case "set_report_rate":
     case "set_led":
       return null;

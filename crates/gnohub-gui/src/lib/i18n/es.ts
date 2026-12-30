@@ -110,6 +110,9 @@ export const es: Dictionary = {
     handledByFirmware: "Lo gestiona el firmware",
   },
   hardware: {
+    liveHint: "Si cambias el DPI con el botón del ratón, GnoHub no se entera: le falta permiso para escucharlo.",
+    liveAllow: "Ver cambios en directo",
+    use: "Usar",
     dpi: "DPI",
     dpiLevel: "DPI del nivel {n}",
     current: "actual",

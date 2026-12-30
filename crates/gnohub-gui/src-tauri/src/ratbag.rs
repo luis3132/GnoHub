@@ -416,7 +416,18 @@ async fn device_or_err(conn: &Connection, vendor: u16, product: u16) -> Result<S
         .ok_or_else(|| t!("ratbag.not_supported").into_owned())
 }
 
-pub async fn set_dpi(vendor: u16, product: u16, index: u32, dpi: u32) -> Result<(), String> {
+/// Pone en uso un nivel de DPI y, si se indica `dpi`, cambia antes su valor.
+///
+/// Siempre se activa el nivel: ratbagd no se entera de los cambios hechos con el
+/// botón del ratón, y al guardar lo devuelve al nivel que él cree activo. Sin
+/// activarlo, el cambio de valor no se notaría. También queda como nivel inicial,
+/// el que usa el ratón al conectarse.
+pub async fn use_dpi_level(
+    vendor: u16,
+    product: u16,
+    index: u32,
+    dpi: Option<u32>,
+) -> Result<(), String> {
     let conn = system().await?;
     let device = device_or_err(&conn, vendor, product).await?;
     let (_, profile, _) = active_profile(&conn, &device).await?;
@@ -426,12 +437,51 @@ pub async fn set_dpi(vendor: u16, product: u16, index: u32, dpi: u32) -> Result<
         .get(index as usize)
         .ok_or_else(|| t!("ratbag.no_dpi_level").into_owned())?;
     let r = proxy(&conn, path.as_str(), "org.freedesktop.ratbag1.Resolution").await?;
-    // `Resolution` es de tipo `v` (una variante con `u` o `(uu)` dentro), así
-    // que el valor va envuelto en otra variante.
-    r.set_property("Resolution", Value::Value(Box::new(Value::U32(dpi))))
-        .await
-        .map_err(|e| e.to_string())?;
+    if let Some(dpi) = dpi {
+        // `Resolution` es de tipo `v` (una variante con `u` o `(uu)` dentro), así
+        // que el valor va envuelto en otra variante.
+        r.set_property("Resolution", Value::Value(Box::new(Value::U32(dpi))))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    for method in ["SetActive", "SetDefault"] {
+        let _: u32 = r.call(method, &()).await.map_err(|e| e.to_string())?;
+    }
     commit(&conn, &device).await
+}
+
+/// Pone al día el estado que recuerda ratbagd con el que usa el ratón, sin escribir
+/// nada en él. Así la siguiente escritura no lo devuelve al nivel anterior.
+/// `profile` es el sector del perfil (1, 2…; los de ROM, desde 0x0101, se ignoran).
+pub async fn sync_active(
+    vendor: u16,
+    product: u16,
+    profile: Option<u16>,
+    dpi: Option<u8>,
+) -> Result<(), String> {
+    let conn = system().await?;
+    let device = device_or_err(&conn, vendor, product).await?;
+    if let Some(index) = profile.and_then(|p| p.checked_sub(1)) {
+        let all = profiles(&conn, &device).await?;
+        if let Some(path) = all.get(index as usize) {
+            let p = proxy(&conn, path.as_str(), "org.freedesktop.ratbag1.Profile").await?;
+            if !get::<bool>(&p, "IsActive").await? {
+                let _: u32 = p.call("SetActive", &()).await.map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    if let Some(level) = dpi {
+        let (_, path, _) = active_profile(&conn, &device).await?;
+        let p = proxy(&conn, &path, "org.freedesktop.ratbag1.Profile").await?;
+        let levels: Vec<OwnedObjectPath> = get(&p, "Resolutions").await?;
+        if let Some(path) = levels.get(level as usize) {
+            let r = proxy(&conn, path.as_str(), "org.freedesktop.ratbag1.Resolution").await?;
+            if !get::<bool>(&r, "IsActive").await? {
+                let _: u32 = r.call("SetActive", &()).await.map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub async fn set_report_rate(vendor: u16, product: u16, rate: u32) -> Result<(), String> {
@@ -774,7 +824,7 @@ mod live {
     async fn live_set_same_dpi() {
         let hw = super::hardware(0x046d, 0xc08b).await.unwrap().unwrap();
         let level = hw.resolutions.iter().find(|r| r.active).unwrap();
-        super::set_dpi(0x046d, 0xc08b, level.index, level.dpi)
+        super::use_dpi_level(0x046d, 0xc08b, level.index, Some(level.dpi))
             .await
             .unwrap();
         let after = super::hardware(0x046d, 0xc08b).await.unwrap().unwrap();
