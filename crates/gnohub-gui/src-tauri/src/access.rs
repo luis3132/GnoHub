@@ -9,8 +9,9 @@ const UINPUT_RULE: &str =
     "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\"\n";
 
 /// Script que se ejecuta como root: añade `$1` al archivo de reglas y las
-/// aplica. El contenido llega como argumento, nunca interpolado en el script.
-const SCRIPT: &str = r#"printf '%s' "$1" >> /etc/udev/rules.d/70-gnohub.rules && udevadm control --reload && udevadm trigger --subsystem-match=input --subsystem-match=misc --action=change && udevadm settle"#;
+/// aplica. Carga antes `uinput`: sin el módulo, `/dev/uinput` no es aún un
+/// dispositivo de udev y su regla no tendría efecto hasta reiniciar. El contenido llega como argumento, nunca interpolado en el script.
+const SCRIPT: &str = r#"printf '%s' "$1" >> /etc/udev/rules.d/70-gnohub.rules && { modprobe uinput || :; } && udevadm control --reload && udevadm trigger --subsystem-match=input --subsystem-match=misc --action=change && udevadm settle"#;
 
 pub fn locked() -> Vec<LockedDevice> {
     devices::locked_devices()
